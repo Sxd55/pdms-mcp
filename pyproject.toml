@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdms-mcp"
+version = "0.1.0"
+description = "MCP (Model Context Protocol) server and .NET 3.5 CAF Addin bridge for AVEVA PDMS 12.0.SP6"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.0.0",
+]
