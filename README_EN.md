@@ -7,7 +7,9 @@ English | [简体中文](README.md)
 ## Features
 
 - **Zero External .NET Dependencies**: Built strictly against CLR `v2.0.50727` (`.NET Framework 3.5 x86`) using Windows' built-in `csc.exe`—no Visual Studio required.
-- **Main-Thread Safe**: Marshals all `DbElement` and `Command` calls back to the PDMS UI thread via WinForms `Control.BeginInvoke` with a 20s deadlock timeout.
+- **Main-Thread Safe**: Marshals all `DbElement` and `Command` calls back to the PDMS UI thread via WinForms `Control.BeginInvoke` with a 60s timeout (and 90s socket timeout for large batch/RVM exports).
+- **High-Speed Read-Only Extraction (v0.2.0)**: Adds `/api/batch_query` (up to 5,000 nodes + coordinates/nozzles/dimensions in one round-trip), `/api/export_spec` (native `.NET DbElement` Catalogue/SPEC traversal with zero PML macros), and `/api/export_rvm` (validated read-only `.rvm` export).
+- **Read-Only Production Lock (`PDMS_READONLY=1`)**: Set `PDMS_READONLY=1` to hard-block `pdms_set_ce`, `pdms_run_command`, and `pdms_run_macro` at the Python client layer before any request leaves for PDMS—while keeping all read-only queries and v0.2.0 fast extraction endpoints fully operational.
 - **No Admin URL ACL Needed**: Uses `TcpListener` on `127.0.0.1:18500` instead of `HttpListener`.
 - **Schema-Aware Modeling**: Exposes `pdms_get_schema_rules` (`DbElementType.MemberTypes()` / `OwnerTypes()`) so AI checks valid parent/child rules before creating elements.
 - **Safety Guardrails**: Blocks destructive/session keywords (`DELETE`, `SAVEWORK`, `QUIT`, `FINISH`, `EXIT`, `UNCLAIM ALL`) unless `allow_destructive=true` is explicitly passed.
@@ -45,6 +47,7 @@ Add to `mcp_config.json` (Antigravity / Claude Desktop / Cursor):
       "args": ["<path-to-pdms-mcp>\\server\\pdms_mcp_server.py"],
       "env": {
         "PDMS_MCP_URL": "http://127.0.0.1:18500",
+        "PDMS_READONLY": "1",
         "PYTHONUTF8": "1"
       }
     }
@@ -52,15 +55,18 @@ Add to `mcp_config.json` (Antigravity / Claude Desktop / Cursor):
 }
 ```
 
-## Available Tools (10)
-- `pdms_health`: Check bridge status, project, user, MDB, and current element (`CE`).
+## Available Tools (13)
+- `pdms_health`: Check bridge status, addin version, capabilities, project, user, MDB, and current element (`CE`).
 - `pdms_get_ce` / `pdms_set_ce`: Read or switch `CE`.
 - `pdms_get_element`: Inspect any element by name, refno (`=123/456`), `CE`, or `WORLD`.
 - `pdms_get_hierarchy`: Recursively retrieve the element tree.
 - `pdms_get_attributes`: Query specific or all non-empty valid attributes.
 - `pdms_search_elements`: Search by element type and/or substring.
 - `pdms_get_schema_rules`: Query valid member types and owner types from the live DB schema.
-- `pdms_run_command` / `pdms_run_macro`: Execute PDMS/PML commands or multi-line macros and capture real PDMS error codes/messages.
+- `pdms_batch_query` *(v0.2.0, read-only)*: Batch-fetch up to 5,000 subtree nodes with positions, orientations, nozzle topology (`HREF/TREF/HPOS/TPOS`), specs, and dimensions in a single HTTP request.
+- `pdms_export_spec` *(v0.2.0, read-only)*: Traverse Catalogue `SPEC/SPCO/CATREF` via native `.NET` DB APIs to export open piping specification JSON (no PML macros).
+- `pdms_export_rvm` *(v0.2.0, read-only)*: Export validated target elements to an external `.rvm` file without mutating the PDMS database and restore `CE`.
+- `pdms_run_command` / `pdms_run_macro`: Execute PDMS/PML commands or multi-line macros and capture real PDMS error codes/messages (guarded by `PDMS_READONLY` and destructive keyword checks).
 
 ## License
 [MIT](LICENSE)

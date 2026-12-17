@@ -7,7 +7,8 @@
 - 👀 **看懂模型**：读取当前选中构件（`CE`）、递归浏览 `SITE → ZONE → STRU/PIPE/EQUI` 模型树、搜索构件与读取全量几何/规格属性；
 - 📐 **先查规则再动手**：直接查询当前数据库的合法父子层级（`MemberTypes` / `OwnerTypes`），从根源避免 `(2,851)` 等层级非法报错；
 - 🛠️ **发指令并闭环纠错**：执行单条 PML/命令行指令或大段 `.mac` 宏脚本，并把成功状态或 PDMS 真实报错原文实时传回给 AI；
-- 🛡️ **高危保护**：默认拦截 `DELETE`、`SAVEWORK`、`QUIT`、`FINISH`、`EXIT`、`UNCLAIM ALL` 等危险命令，避免误删或误提交项目库。
+- 🚀 **高速批量导出（v0.2.0 新增，纯只读）**：支持单次请求批量拉取高达 `5,000` 个节点的层级、坐标、管口拓扑与几何尺寸（`pdms_batch_query`），直接通过 `.NET` 数据库 API 抽取 `SPEC/SPCO/CATA` 等级库（`pdms_export_spec`），以及安全无损导出外部 `.rvm` 文件（`pdms_export_rvm`）；
+- 🛡️ **双重安全保护**：除默认拦截 `DELETE`、`SAVEWORK`、`QUIT`、`FINISH`、`EXIT`、`UNCLAIM ALL` 外，v0.2.0 新增 **`PDMS_READONLY=1` 全局只读保护锁**，可在接入生产项目时从源头硬拦截一切修改与宏执行。
 
 ---
 
@@ -87,8 +88,9 @@ python .\server\test_mcp_server.py --live
 {
   "ok": true,
   "addin": "PdmsMcpAddin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "clr": "2.0.50727.9188",
+  "capabilities": ["batch_query", "export_spec", "export_rvm"],
   "project": "YOUR_PROJECT",
   "user": "YOUR_USER",
   "mdb": "ALL",
@@ -116,6 +118,7 @@ python .\server\test_mcp_server.py --live
       ],
       "env": {
         "PDMS_MCP_URL": "http://127.0.0.1:18500",
+        "PDMS_READONLY": "1",
         "PYTHONUTF8": "1"
       }
     }
@@ -124,6 +127,7 @@ python .\server\test_mcp_server.py --live
 ```
 
 > **提示**：
+> - `"PDMS_READONLY": "1"` 为**生产库只读保护锁**（强烈推荐在浏览生产项目时开启）：开启后 Python 侧会在发起 HTTP 请求前直接硬拦截 `pdms_set_ce`、`pdms_run_command` 和 `pdms_run_macro`，只放行全部只读查询与 v0.2.0 高速批查/导出接口；如需执行建模写入，将其改为 `"0"` 即可。
 > - 如果您的机器上安装了多个 Python 或启用了 WindowsApps 假快捷方式，建议把 `"command"` 写成真实 Python 绝对路径（可通过 `python -c "import sys; print(sys.executable)"` 获取）。
 > - 在 Antigravity 的 `Settings → General → MCP Tools` 中看到的是**调用权限控制（Allow / Ask / Deny）**而非服务器配置入口；如需免弹窗放行，可在那里添加 `pdms-12-sp6` 为 `Allow`（或仅放行只读工具，保留修改类工具弹窗确认）。
 
@@ -132,20 +136,25 @@ python .\server\test_mcp_server.py --live
 
 ---
 
-## 内置 10 个 MCP 工具一览
+## 内置 13 个 MCP 工具一览
 
 | 工具名 | 类型 | 说明 |
 | :--- | :---: | :--- |
-| `pdms_health` | 只读 | 检查桥接在线状态、项目名、用户名、MDB 与当前 `CE` |
+| `pdms_health` | 只读 | 检查桥接在线状态、插件版本、能力列表、项目名、用户名、MDB 与当前 `CE` |
 | `pdms_get_ce` | 只读 | 获取当前选中构件（`CE`）类型、名称、引用号、父节点、常用属性及合法子类型 |
-| `pdms_set_ce` | 导航 | 切换当前 `CE`（支持全名 `/SITE-01`、引用号 `=123/456` 或 `WORLD`） |
+| `pdms_set_ce` | 导航 | 切换当前 `CE`（支持全名 `/SITE-01`、引用号 `=123/456` 或 `WORLD`；受 `PDMS_READONLY` 管控） |
 | `pdms_get_element` | 只读 | 查询任意指定构件的详情（不改变当前 `CE`） |
 | `pdms_get_hierarchy` | 只读 | 递归获取模型层级树（支持设置 `max_depth` 与 `max_nodes`） |
 | `pdms_get_attributes` | 只读 | 精确读取指定属性列表（如 `POS`、`ORI`、`XLEN`、`SPREF`），或 `all_valid=true` 读全量非空属性 |
 | `pdms_search_elements` | 只读 | 在指定根节点下按类型（如 `PIPE`/`WALL`/`BOX`）或名称关键字搜索 |
 | `pdms_get_schema_rules` | 只读 | 查询某元素类型的合法子类型与合法父级类型，建模前防踩坑 |
-| `pdms_run_command` | 执行 | 执行单条 PDMS/PML 指令，返回结果与精确 PDMS 错误号/原文 |
-| `pdms_run_macro` | 执行 | 批量执行多行 `.mac` 宏脚本，支持自动定位 `target_ce` |
+| **`pdms_batch_query`** *(v0.2.0)* | **只读高速** | 单次请求 BFS 批量拉取整棵子树（最高 5,000 节点）的坐标、管口 `HREF/TREF/HPOS/TPOS`、规格与尺寸，提速 ~10x |
+| **`pdms_export_spec`** *(v0.2.0)* | **只读高速** | 直接遍历 `.NET DbElement` Catalogue/SPEC 数据库提取真实 `SPCO/CATREF` 管道等级库 JSON（不跑 PML 宏） |
+| **`pdms_export_rvm`** *(v0.2.0)* | **只读导出** | 带目标白名单校验的外部 `.rvm` 模型无损导出并自动恢复原 `CE`（零数据库写入） |
+| `pdms_run_command` | 执行 | 执行单条 PDMS/PML 指令，返回结果与精确 PDMS 错误号/原文（受 `PDMS_READONLY` 与高危拦截保护） |
+| `pdms_run_macro` | 执行 | 批量执行多行 `.mac` 宏脚本，支持自动定位 `target_ce`（受 `PDMS_READONLY` 与高危拦截保护） |
+
+> **搭配三维 AI 沙盒（如 POV）协同**：v0.2.0 的 `batch_query`、`export_spec` 与 `export_rvm` 为外部 3D 预览/沙盒工具（如 POV）提供了秒级只读同步通道，可在本地沙盒完成空间避障、碰撞校核与多模态截图复核后再按需人工审阅 `.mac` 回灌。
 
 ---
 
@@ -155,7 +164,8 @@ python .\server\test_mcp_server.py --live
 
 - **摸底项目结构**：“告诉我当前 PDMS 项目都有哪些 `SITE` 和 `ZONE`？”
 - **检查构件详情**：“读取我现在 PDMS 里选中的构件坐标、尺寸和 `SPEC`。”
-- **先校验再建模**：“先查一下在 `STRU` 下建墙体应该用 `PANE` 还是 `BOX`，确认无误后在 `/LXP_CIVIL` 里建一面 6m×3m×0.2m 的墙。”
+- **先校验再建模**：“先查一下在 `STRU` 下建墙体应该用 `PANE` 还是 `BOX`，确认无误后在 `/SITE-CIVIL` 里建一面 6m×3m×0.2m 的墙。”
+- **高速批量拉取与抽库**：“批量导出 `/ZONE-PIPE` 下的所有管件坐标与管口连接关系，并提取 `/A1A` 管道等级库。”
 - **排错与定位**：“为什么我刚才在 `SUBS` 下建 `NBOX` 报错了？帮我查一下当前数据库的合法成员类型。”
 
 ---
@@ -203,7 +213,7 @@ pdms-mcp/
 └── README.md
 ```
 
-在未安装 PDMS 的机器上也可以运行 Mock 集成测试来验证全部 10 个 MCP 工具：
+在未安装 PDMS 的机器上也可以运行 Mock 集成测试来验证全部 13 个 MCP 工具与只读锁：
 
 ```powershell
 python .\server\test_mcp_server.py

@@ -29,13 +29,22 @@ namespace PdmsMcpAddin
             "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "BORE", "OWNER"
         };
 
+        private static readonly string[] BatchDefaultAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI", "SPREF", "CATREF", "MATREF", "PSPEC",
+            "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "DTOP", "DBOT", "BORE", "ABORE", "LBORE",
+            "ANGL", "RADI", "HPOS", "TPOS", "HDIR", "TDIR", "HBOR", "TBOR", "HCON", "TCON",
+            "HREF", "TREF", "CREF", "POSS", "POSE", "BANG"
+        };
+
         public static Dictionary<string, object> GetHealth()
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = true;
             res["addin"] = "PdmsMcpAddin";
-            res["version"] = "0.1.0";
+            res["version"] = "0.2.0";
             res["clr"] = Environment.Version.ToString();
+            res["capabilities"] = new List<object> { "batch_query", "export_spec", "export_rvm" };
 
             try
             {
@@ -283,6 +292,329 @@ namespace PdmsMcpAddin
             res["valid_member_types"] = members;
             res["valid_owner_types"] = owners;
             return res;
+        }
+
+        /// <summary>
+        /// v0.2.0 高速只读批查：单次请求遍历整棵子树，批量返回所有节点层级关系、世界坐标、管口拓扑与几何尺寸（零数据库写入）。
+        /// </summary>
+        public static Dictionary<string, object> BatchQuery(string target, int maxDepth, int maxNodes, List<string> attrNames)
+        {
+            if (maxDepth < 1) maxDepth = 1;
+            if (maxDepth > 12) maxDepth = 12;
+            if (maxNodes < 1) maxNodes = 500;
+            if (maxNodes > 5000) maxNodes = 5000;
+
+            DbElement root = string.IsNullOrEmpty(target) ? CurrentElement.Element : ResolveElement(target);
+            if (root == null || root.IsNull || !root.IsValid)
+                return Fail("NOT_FOUND", "Root element not found: " + target);
+
+            // 预先解析待读取的 DbAttribute 句柄，避免循环内重复查找
+            List<string> reqNames = (attrNames != null && attrNames.Count > 0) ? attrNames : new List<string>(BatchDefaultAttrs);
+            List<KeyValuePair<string, DbAttribute>> resolvedAttrs = new List<KeyValuePair<string, DbAttribute>>();
+            foreach (string raw in reqNames)
+            {
+                if (string.IsNullOrEmpty(raw)) continue;
+                string up = raw.Trim().ToUpperInvariant();
+                DbAttribute dba = DbAttribute.GetDbAttribute(up);
+                if (dba != null)
+                    resolvedAttrs.Add(new KeyValuePair<string, DbAttribute>(up, dba));
+            }
+
+            List<object> nodes = new List<object>();
+            bool truncated = false;
+            Queue<BatchQueueItem> q = new Queue<BatchQueueItem>();
+            q.Enqueue(new BatchQueueItem(root, null, 0));
+
+            while (q.Count > 0)
+            {
+                if (nodes.Count >= maxNodes)
+                {
+                    truncated = true;
+                    break;
+                }
+                BatchQueueItem item = q.Dequeue();
+                DbElement el = item.Element;
+                if (el == null || el.IsNull || !el.IsValid) continue;
+
+                string refno = GetRefNoString(el);
+                Dictionary<string, object> rec = new Dictionary<string, object>();
+                rec["refno"] = refno;
+                rec["parent_refno"] = item.ParentRefNo;
+                rec["depth"] = item.Depth;
+                rec["type"] = GetTypeName(el);
+                rec["name"] = GetSafeAttr(el, "NAME");
+
+                Dictionary<string, object> ad = new Dictionary<string, object>();
+                for (int i = 0; i < resolvedAttrs.Count; i++)
+                {
+                    KeyValuePair<string, DbAttribute> kv = resolvedAttrs[i];
+                    try
+                    {
+                        string val = "";
+                        if (el.GetValidAsString(kv.Value, ref val) && !string.IsNullOrEmpty(val))
+                            ad[kv.Key] = val;
+                    }
+                    catch { }
+                }
+                rec["attributes"] = ad;
+                nodes.Add(rec);
+
+                if (item.Depth < maxDepth)
+                {
+                    try
+                    {
+                        DbElement[] kids = el.Members();
+                        if (kids != null)
+                        {
+                            for (int i = 0; i < kids.Length; i++)
+                                q.Enqueue(new BatchQueueItem(kids[i], refno, item.Depth + 1));
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["target"] = target ?? "CE";
+            res["node_count"] = nodes.Count;
+            res["truncated"] = truncated;
+            res["nodes"] = nodes;
+            return res;
+        }
+
+        private sealed class BatchQueueItem
+        {
+            public readonly DbElement Element;
+            public readonly string ParentRefNo;
+            public readonly int Depth;
+
+            public BatchQueueItem(DbElement el, string parentRefNo, int depth)
+            {
+                Element = el;
+                ParentRefNo = parentRefNo;
+                Depth = depth;
+            }
+        }
+
+        /// <summary>
+        /// v0.2.0 高速只读等级库导出：直接遍历 Catalogue/SPEC 数据库提取真实 SPCO/CATREF 元件参数（不执行 PML 宏，零数据库写入）。
+        /// </summary>
+        public static Dictionary<string, object> ExportSpec(List<string> specNames, int maxItemsPerSpec)
+        {
+            if (maxItemsPerSpec < 10) maxItemsPerSpec = 10;
+            if (maxItemsPerSpec > 5000) maxItemsPerSpec = 5000;
+
+            List<DbElement> targetSpecs = new List<DbElement>();
+            if (specNames != null && specNames.Count > 0)
+            {
+                foreach (string raw in specNames)
+                {
+                    if (string.IsNullOrEmpty(raw)) continue;
+                    string s = raw.Trim();
+                    DbElement el = DbElement.GetElement(s);
+                    if ((el == null || el.IsNull || !el.IsValid) && !s.StartsWith("/"))
+                        el = DbElement.GetElement("/" + s);
+                    if (el != null && !el.IsNull && el.IsValid)
+                        targetSpecs.Add(el);
+                }
+            }
+            else
+            {
+                MDB mdb = MDB.CurrentMDB;
+                DbElement cataWorld = mdb != null ? mdb.GetFirstWorld(DbType.Catalogue) : null;
+                if (cataWorld != null && !cataWorld.IsNull && cataWorld.IsValid)
+                {
+                    Queue<DbElement> sq = new Queue<DbElement>();
+                    sq.Enqueue(cataWorld);
+                    int visited = 0;
+                    while (sq.Count > 0 && targetSpecs.Count < 40 && visited < 4000)
+                    {
+                        DbElement cur = sq.Dequeue();
+                        visited++;
+                        if (cur == null || cur.IsNull || !cur.IsValid) continue;
+                        string ct = GetTypeName(cur);
+                        if (string.Equals(ct, "SPEC", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string purp = (GetSafeAttr(cur, "PURP") ?? "").Trim().ToUpperInvariant();
+                            if (string.IsNullOrEmpty(purp) || purp == "PIPE" || purp == "PIPI")
+                                targetSpecs.Add(cur);
+                            continue;
+                        }
+                        try
+                        {
+                            DbElement[] ms = cur.Members();
+                            if (ms != null)
+                            {
+                                for (int i = 0; i < ms.Length; i++) sq.Enqueue(ms[i]);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            List<object> specsOut = new List<object>();
+            for (int si = 0; si < targetSpecs.Count; si++)
+            {
+                DbElement sp = targetSpecs[si];
+                string spName = GetSafeAttr(sp, "NAME") ?? GetRefNoString(sp);
+                string spDesc = GetSafeAttr(sp, "DESC") ?? "";
+                string spMat = GetSafeAttr(sp, "MATREF") ?? "PDMS-LIVE";
+
+                List<object> items = new List<object>();
+                Queue<DbElement> q = new Queue<DbElement>();
+                q.Enqueue(sp);
+                int visited = 0;
+                while (q.Count > 0 && items.Count < maxItemsPerSpec && visited < 20000)
+                {
+                    DbElement cur = q.Dequeue();
+                    visited++;
+                    if (cur == null || cur.IsNull || !cur.IsValid) continue;
+                    string ct = GetTypeName(cur);
+                    if (string.Equals(ct, "SPCO", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string spref = GetSafeAttr(cur, "NAME") ?? GetRefNoString(cur);
+                        string catref = GetSafeAttr(cur, "CATREF") ?? "";
+                        string desc = GetSafeAttr(cur, "DESC") ?? "";
+                        string stype = GetSafeAttr(cur, "STYPE") ?? "DEFAULT";
+                        string gtype = GetSafeAttr(cur, "TYPE") ?? "";
+                        string pbor0 = GetSafeAttr(cur, "PBOR0") ?? GetSafeAttr(cur, "BORE") ?? "";
+                        string pbor2 = GetSafeAttr(cur, "PBOR2") ?? "";
+                        string conn = GetSafeAttr(cur, "PCON0") ?? GetSafeAttr(cur, "CONN") ?? "BWD";
+
+                        // 尝试顺着 CATREF 读取真实几何类型 GTYPE
+                        if (!string.IsNullOrEmpty(catref))
+                        {
+                            try
+                            {
+                                DbElement catEl = DbElement.GetElement(catref);
+                                if (catEl != null && !catEl.IsNull && catEl.IsValid)
+                                {
+                                    string cg = GetSafeAttr(catEl, "GTYPE");
+                                    if (!string.IsNullOrEmpty(cg)) gtype = cg;
+                                    string para = GetSafeAttr(catEl, "PARA");
+                                    if (!string.IsNullOrEmpty(para) && string.IsNullOrEmpty(pbor0))
+                                        pbor0 = para;
+                                }
+                            }
+                            catch { }
+                        }
+
+                        Dictionary<string, object> row = new Dictionary<string, object>();
+                        row["spref"] = spref;
+                        row["catref"] = catref;
+                        row["gtype"] = gtype;
+                        row["stype"] = stype;
+                        row["pbor0"] = pbor0;
+                        row["pbor2"] = pbor2;
+                        row["connection"] = conn;
+                        row["description"] = desc;
+                        items.Add(row);
+                        continue;
+                    }
+                    try
+                    {
+                        DbElement[] ms = cur.Members();
+                        if (ms != null)
+                        {
+                            for (int i = 0; i < ms.Length; i++) q.Enqueue(ms[i]);
+                        }
+                    }
+                    catch { }
+                }
+
+                Dictionary<string, object> spDict = new Dictionary<string, object>();
+                spDict["name"] = spName;
+                spDict["description"] = spDesc;
+                spDict["material"] = spMat;
+                spDict["item_count"] = items.Count;
+                spDict["items"] = items;
+                specsOut.Add(spDict);
+            }
+
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["spec_count"] = specsOut.Count;
+            res["specs"] = specsOut;
+            return res;
+        }
+
+        /// <summary>
+        /// v0.2.0 纯只读 .rvm 外部导出：仅将合法存在的目标节点导出为外部 .rvm 文件，绝不修改 PDMS 数据库并自动恢复原 CE。
+        /// </summary>
+        public static Dictionary<string, object> ExportRvm(List<string> targets, string outputPath, bool autocolour)
+        {
+            if (targets == null || targets.Count == 0)
+                return Fail("BAD_REQUEST", "targets list is required.");
+            if (string.IsNullOrEmpty(outputPath) || !outputPath.Trim().EndsWith(".rvm", StringComparison.OrdinalIgnoreCase))
+                return Fail("BAD_REQUEST", "output_path must end with .rvm.");
+
+            // 严格验证每个目标均存在于 PDMS 数据库中，杜绝任意命令注入
+            List<string> safeTargets = new List<string>();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                string raw = (targets[i] ?? "").Trim();
+                if (string.IsNullOrEmpty(raw) || raw.IndexOf('\r') >= 0 || raw.IndexOf('\n') >= 0 || raw.IndexOf(';') >= 0)
+                    return Fail("BAD_REQUEST", "Invalid target identifier: " + raw);
+                DbElement el = ResolveElement(raw);
+                if (el == null || el.IsNull || !el.IsValid)
+                    return Fail("NOT_FOUND", "Target element not found: " + raw);
+                string rn = GetRefNoString(el);
+                safeTargets.Add(!string.IsNullOrEmpty(rn) ? rn : raw);
+            }
+
+            string fullOut = Path.GetFullPath(outputPath.Trim());
+            string dir = Path.GetDirectoryName(fullOut);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            if (!File.Exists(fullOut)) File.WriteAllBytes(fullOut, new byte[0]);
+            string shortOut = GetSafeShortPath(fullOut);
+
+            DbElement prevCe = null;
+            try { prevCe = CurrentElement.Element; } catch { }
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("EXPORT FILE /" + shortOut + " OVER");
+            sb.AppendLine(autocolour ? "EXPORT AUTOCOLOUR ON" : "EXPORT AUTOCOLOUR OFF");
+            for (int i = 0; i < safeTargets.Count; i++)
+                sb.AppendLine("EXPORT ADD " + safeTargets[i]);
+            sb.AppendLine("EXPORT FINISH");
+
+            try
+            {
+                Dictionary<string, object> runRes = RunMacro(sb.ToString(), null, false);
+                long sizeBytes = File.Exists(fullOut) ? new FileInfo(fullOut).Length : 0;
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = (sizeBytes > 64);
+                res["output_path"] = fullOut;
+                res["size_bytes"] = sizeBytes;
+                res["target_count"] = safeTargets.Count;
+                res["macro_result"] = runRes;
+                if (sizeBytes <= 64)
+                    res["error"] = "RVM export produced empty file.";
+                return res;
+            }
+            finally
+            {
+                try
+                {
+                    if (prevCe != null && !prevCe.IsNull && prevCe.IsValid)
+                        CurrentElement.Element = prevCe;
+                }
+                catch { }
+            }
+        }
+
+        private static string GetRefNoString(DbElement el)
+        {
+            try
+            {
+                int[] rn = el.RefNo();
+                if (rn != null && rn.Length >= 2)
+                    return "=" + rn[0] + "/" + rn[1];
+            }
+            catch { }
+            return null;
         }
 
         public static Dictionary<string, object> RunCommand(string commandText, bool allowDestructive)

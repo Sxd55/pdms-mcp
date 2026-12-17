@@ -86,8 +86,8 @@ namespace PdmsMcpAddin
         {
             using (TcpClient client = (TcpClient)state)
             {
-                client.ReceiveTimeout = 30000;
-                client.SendTimeout = 30000;
+                client.ReceiveTimeout = 90000;
+                client.SendTimeout = 90000;
                 try
                 {
                     using (NetworkStream stream = client.GetStream())

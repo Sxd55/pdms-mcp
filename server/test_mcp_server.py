@@ -81,6 +81,30 @@ class MockPdmsBridgeHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "result": "OK", "error": None})
         elif self.path == "/api/run_macro":
             self._send_json(200, {"ok": True, "result": "MACRO_OK", "macro_path": "C:\\TEMP\\m_test.mac"})
+        elif self.path == "/api/batch_query":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "node_count": 2,
+                    "truncated": False,
+                    "nodes": [
+                        {"refno": "=100/1", "parent_refno": None, "depth": 0, "type": "SITE", "name": "/SITE-TEST", "attributes": {}},
+                        {"refno": "=100/2", "parent_refno": "=100/1", "depth": 1, "type": "ZONE", "name": "/ZONE-TEST", "attributes": {"POS": "E 0mm N 0mm U 0mm"}},
+                    ],
+                },
+            )
+        elif self.path == "/api/export_spec":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "spec_count": 1,
+                    "specs": [{"name": "/BS02", "item_count": 1, "items": [{"spref": "/BS02/ELBO-25", "gtype": "ELBO", "pbor0": "25mm"}]}],
+                },
+            )
+        elif self.path == "/api/export_rvm":
+            self._send_json(200, {"ok": True, "output_path": data.get("output_path"), "size_bytes": 4096, "target_count": len(data.get("targets") or [])})
         else:
             self._send_json(200, {"ok": True, "echo_path": self.path, "echo_body": data})
 
@@ -108,6 +132,9 @@ async def run_mock_tests():
         "pdms_get_attributes",
         "pdms_search_elements",
         "pdms_get_schema_rules",
+        "pdms_batch_query",
+        "pdms_export_spec",
+        "pdms_export_rvm",
         "pdms_run_command",
         "pdms_run_macro",
     }
@@ -139,6 +166,30 @@ async def run_mock_tests():
         )
         assert m_obj["ok"] is True
         print("[OK] pdms_run_macro:", m_obj)
+
+        bq_obj = _extract_json(await srv.mcp.call_tool("pdms_batch_query", {"target": "/SITE-TEST"}))
+        assert bq_obj["ok"] is True and bq_obj["node_count"] == 2
+        print("[OK] pdms_batch_query:", bq_obj["node_count"], "nodes")
+
+        sp_obj = _extract_json(await srv.mcp.call_tool("pdms_export_spec", {"spec_names": ["/BS02"]}))
+        assert sp_obj["ok"] is True and sp_obj["spec_count"] == 1
+        print("[OK] pdms_export_spec:", sp_obj["spec_count"], "specs")
+
+        rvm_obj = _extract_json(await srv.mcp.call_tool("pdms_export_rvm", {"targets": ["/SITE-TEST"], "output_path": "C:\\TEMP\\t.rvm"}))
+        assert rvm_obj["ok"] is True and rvm_obj["target_count"] == 1
+        print("[OK] pdms_export_rvm:", rvm_obj)
+
+        # 验证 PDMS_READONLY=1 硬拦截写操作，同时放行只读批查
+        prev_ro = srv.PDMS_READONLY
+        srv.PDMS_READONLY = True
+        try:
+            ro_blk = _extract_json(await srv.mcp.call_tool("pdms_run_command", {"command": "Q CE"}))
+            assert ro_blk["ok"] is False and ro_blk["error_code"] == "PDMS_READONLY_LOCKED"
+            ro_bq = _extract_json(await srv.mcp.call_tool("pdms_batch_query", {"target": "/SITE-TEST"}))
+            assert ro_bq["ok"] is True and ro_bq["node_count"] == 2
+            print("[OK] PDMS_READONLY=1 guardrail verified.")
+        finally:
+            srv.PDMS_READONLY = prev_ro
     finally:
         httpd.shutdown()
         httpd.server_close()

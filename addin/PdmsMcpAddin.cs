@@ -12,7 +12,7 @@ namespace PdmsMcpAddin
     public class PdmsMcpAddinMain : IAddin
     {
         private const int DefaultPort = 18500;
-        private const int UiTimeoutMs = 20000;
+        private const int UiTimeoutMs = 60000;
 
         private Control _uiInvoker;
         private LocalHttpBridge _bridge;
@@ -151,6 +151,27 @@ namespace PdmsMcpAddin
             {
                 string typeName = GetString(body, "type_name", null);
                 return InvokeOnPdmsThread(delegate { return PdmsService.GetSchemaRules(typeName); });
+            }
+            if (p == "/api/batch_query")
+            {
+                string target = GetString(body, "target", null);
+                int maxDepth = GetInt(body, "max_depth", 8);
+                int maxNodes = GetInt(body, "max_nodes", 2000);
+                List<string> attrs = GetStringList(body, "attributes");
+                return InvokeOnPdmsThread(delegate { return PdmsService.BatchQuery(target, maxDepth, maxNodes, attrs); });
+            }
+            if (p == "/api/export_spec")
+            {
+                List<string> specNames = GetStringList(body, "spec_names");
+                int maxItems = GetInt(body, "max_items_per_spec", 2000);
+                return InvokeOnPdmsThread(delegate { return PdmsService.ExportSpec(specNames, maxItems); });
+            }
+            if (p == "/api/export_rvm")
+            {
+                List<string> targets = GetStringList(body, "targets");
+                string outPath = GetString(body, "output_path", null);
+                bool autocolour = GetBool(body, "autocolour", true);
+                return InvokeOnPdmsThread(delegate { return PdmsService.ExportRvm(targets, outPath, autocolour); });
             }
             if (p == "/api/run_command")
             {
