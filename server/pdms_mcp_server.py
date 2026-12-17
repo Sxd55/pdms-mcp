@@ -9,7 +9,10 @@ from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:
+    from mcp.server.fastmcp import FastMCP
 
 PDMS_BRIDGE_URL = os.environ.get("PDMS_MCP_URL", "http://127.0.0.1:18500").rstrip("/")
 PDMS_BRIDGE_TIMEOUT = float(os.environ.get("PDMS_MCP_TIMEOUT", "30"))
