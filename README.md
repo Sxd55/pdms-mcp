@@ -2,37 +2,44 @@
 
 [English](README_EN.md) | 简体中文
 
-**PDMS-MCP** 是一个开源的 **AVEVA PDMS 12.0.SP6** 模型上下文协议（[Model Context Protocol](https://modelcontextprotocol.io/)）桥接工具。它通过在 PDMS 进程内挂载一个轻量的 C# `.NET 3.5` 插件，让 **Antigravity、Claude Desktop、Cursor** 等 AI 编程/工程助手能够实时：
+**PDMS-MCP** 是一个开源、轻量、零重型依赖的 **AVEVA PDMS 12.0.SP6** 模型上下文协议（[Model Context Protocol](https://modelcontextprotocol.io/)）桥接工具。它通过在 PDMS 进程内挂载一个 C# `.NET 3.5 (x86)` CAF 插件，让 **Antigravity、Claude Desktop、Cursor** 等 AI 助手能够直接连接本机运行的 PDMS 会话并实时完成：
 
-- 👀 **看懂模型**：读取当前选中构件（`CE`）、递归浏览 `SITE → ZONE → STRU/PIPE/EQUI` 模型树、搜索构件与读取全量几何/规格属性；
-- 📐 **先查规则再动手**：直接查询当前数据库的合法父子层级（`MemberTypes` / `OwnerTypes`），从根源避免 `(2,851)` 等层级非法报错；
-- 🛠️ **发指令并闭环纠错**：执行单条 PML/命令行指令或大段 `.mac` 宏脚本，并把成功状态或 PDMS 真实报错原文实时传回给 AI；
-- 🚀 **高速批量导出（v0.2.0 新增，纯只读）**：支持单次请求批量拉取高达 `5,000` 个节点的层级、坐标、管口拓扑与几何尺寸（`pdms_batch_query`），直接通过 `.NET` 数据库 API 抽取 `SPEC/SPCO/CATA` 等级库（`pdms_export_spec`），以及安全无损导出外部 `.rvm` 文件（`pdms_export_rvm`）；
-- 🛡️ **双重安全保护**：除默认拦截 `DELETE`、`SAVEWORK`、`QUIT`、`FINISH`、`EXIT`、`UNCLAIM ALL` 外，v0.2.0 新增 **`PDMS_READONLY=1` 全局只读保护锁**，可在接入生产项目时从源头硬拦截一切修改与宏执行。
+- 👀 **看懂模型与真实工程属性（v0.3.0 升级）**：读取当前选中构件（`CE`）、浏览模型树、搜索构件，按专业精确采集管道/管件/支路/设备/管口/型钢/土建的真实工程属性（`DTXR`、`STYP`、`MTXX`、`SKEY`、`PARA`、`WVOL`、`HREF/TREF/CREF` 等，自动过滤无意义的 `unset`/`Nulref`）；
+- 🧭 **世界坐标系精确快照与真实 P-Points（v0.3.0 新增）**：新增 `pdms_get_elements_snapshot`，基于 `Aveva.Pdms.Geometry` 原生 API 返回精确世界坐标 `world_pos`、3×3 世界旋转轴 `world_axes` 及真实端面 P-Points 坐标与方向（`HPOS/TPOS/HDIR/TDIR`、`APOS/LPOS/ADIR/LDIR/P3`、`NOZZ P1`、`SCTN POSS/POSE`），零推算误差；
+- 📦 **高速等级库抽取、无损 `.rvm` 导出与团队协同刷新（v0.3.0 升级）**：
+  - `pdms_export_spec` 升级直读 `DTXR/MTXX/STYP/SKEY/PARA/CATREF/DETREF`；
+  - `pdms_export_rvm` 修复 PDMS 12 原生导出 0 字节缺陷，内置二进制编码与 `REPRE LEVEL 6` 高精度设置，可供 Navisworks、Blender 等外部工具导入；
+  - 新增 `pdms_getwork`，检测团队设计库新提交并按需执行 `MDB.GetWork()`；
+- 📐 **先查规则再动手**：调用 `pdms_get_schema_rules` 读取当前数据库合法的 `MemberTypes` / `OwnerTypes`，避免 `(2,851)` 等层级非法报错；
+- 🛠️ **默认可读写 + 双重安全锁**：开箱即支持读写与 `.mac` 宏闭环执行，同时内置两道安全防线：
+  1. **高危关键字默认拦截**：始终拦截 `DELETE`、`DEL`、`SAVEWORK`、`QUIT`、`FINISH`、`EXIT`、`UNCLAIM ALL`，必须显式传入 `allow_destructive=true` 才放行；
+  2. **可选全局只读硬锁（`PDMS_READONLY=1`）**：默认 `PDMS_READONLY=0`（可读写）；当连接生产项目仅需查看/审查时，设为 `1` 即可在 Python 侧硬拦截 `pdms_set_ce`、`pdms_run_command` 与 `pdms_run_macro`。
 
 ---
 
 ## 工作原理
 
-PDMS 底层数据库（Dabacon）为封闭二进制格式且内核为单线程，因此本项目采用 **“外部 Python MCP + 进程内 C# 插件”** 的双层桥接架构：
+PDMS 底层数据库（Dabacon）为封闭二进制格式且内核为单线程，因此本项目采用 **“外部 Python MCP + 进程内 C# 插件”** 的轻量双层桥接架构（Python 侧仅依赖官方 `mcp>=1.0.0`）：
 
 ```text
 Antigravity / Claude / Cursor (AI 客户端)
    │  标准 MCP 协议 (stdio JSON-RPC)
    ▼
-server/pdms_mcp_server.py (Python 3.10+, 官方 mcp FastMCP)
+server/pdms_mcp_server.py (Python 3.10+, 官方 mcp FastMCP, 15 个内置工具)
    │  本机 HTTP/1.1 (http://127.0.0.1:18500，强制直连绕过系统代理)
    ▼
 PdmsMcpAddin.dll (PDMS 12.0.SP6 进程内插件, .NET Framework 3.5 / x86)
    │  WinForms Control.BeginInvoke 排队切回 PDMS 主 UI 线程
-   ├─▶ Aveva.Pdms.Database.dll   (DbElement / MDB / Project / Schema 查询)
+   ├─▶ Aveva.Pdms.Database.dll   (DbElement / MDB / Project / Schema / GetWork)
+   ├─▶ Aveva.Pdms.Geometry.dll   (精确世界坐标 Position / 3x3 Orientation / Direction)
    └─▶ Aveva.Pdms.Utilities.dll  (Command.CreateCommand().RunInPdms() 执行与报错捕获)
 ```
 
-### 为什么这样设计？
-1. **免管理员权限**：使用 `TcpListener(127.0.0.1)`，不需要给 `HttpListener` 配置管理员 `netsh` URL ACL 权限。
-2. **严格匹配 12.0.SP6 运行时**：PDMS 12.0.SP6 基于 `CLR v2.0.50727`（`.NET Framework 3.5`, `x86`），插件直接使用 Windows 自带的 `csc.exe` 编译，**不需要安装 Visual Studio**，也不依赖任何第三方 NuGet 包。
-3. **自动规避空格路径坑**：批量执行 `.mac` 宏时自动生成临时文件并转换为 **Windows 8.3 短路径**传入 `$M`，彻底避免路径带空格触发 `(44,33) FNF:File not found`。
+### 架构亮点
+1. **免管理员权限**：使用 `TcpListener(127.0.0.1)`，不需要为 `HttpListener` 配置管理员 `netsh` URL ACL 权限。
+2. **严格匹配 12.0.SP6 运行时**：PDMS 12.0.SP6 基于 `CLR v2.0.50727`（`.NET Framework 3.5`, `x86`），直接使用 Windows 自带 `csc.exe` 编译，**不需要安装 Visual Studio**，零第三方 NuGet 依赖。
+3. **自动规避空格路径坑**：批量执行 `.mac` 宏或导出 `.rvm` 时自动转换 **Windows 8.3 短路径**，避免路径含空格触发 `(44,33) FNF:File not found`。
+4. **LLM 上下文防爆保护（v0.3.0 新增）**：`pdms_get_ce` / `pdms_get_element` 支持 `children_limit`（默认 `50`，上限 `500`）；大节点、层级树、批查、快照与等级库触发截断时会自动附带引导提示，防止单次返回撑爆大模型上下文窗口。
 
 ---
 
@@ -57,26 +64,26 @@ pip install -r requirements.txt
 
 ### 第 2 步：编译并安装 PDMS 插件
 
-> **注意**：安装前请**先关闭正在运行的 AVEVA PDMS Design**（否则旧版 DLL 会被占用）。
+> **注意**：安装或升级插件前请**先关闭正在运行的 AVEVA PDMS Design**（否则旧版 DLL 会被进程锁定）。
 
-在 PowerShell 中运行一键安装脚本（脚本会自动搜索常见盘符下的 PDMS 12.0.SP6 目录，自动编译生成 `dist\PdmsMcpAddin.dll`，备份 `DesignAddins.xml` 并完成注册）：
+在 PowerShell 中运行一键安装脚本（会自动搜索 PDMS 12.0.SP6 安装目录、编译生成 `dist\PdmsMcpAddin.dll`、备份 `DesignAddins.xml` 并注册插件）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install_addin.ps1
 ```
 
-如果您的 PDMS 安装在自定义路径，可手动通过 `-PdmsDir` 参数指定：
+如果您的 PDMS 安装在自定义路径，可通过 `-PdmsDir` 参数显式指定：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install_addin.ps1 -PdmsDir "E:\Custom\AVEVA\Plant\PDMS12.0.SP6"
 ```
 
-*(如果您从 GitHub Releases 下载了预编译的 `PdmsMcpAddin.dll`，只需将它放到 `dist\PdmsMcpAddin.dll` 再执行上述安装脚本即可。)*
+*(如果您从 GitHub Releases 下载了预编译的 `PdmsMcpAddin.dll`，只需将其放入 `dist\PdmsMcpAddin.dll` 再执行上述安装脚本即可；若需从源码强制重编请加 `-Rebuild`。)*
 
 ### 第 3 步：启动 PDMS 并验证本地连接
 
 1. 正常打开 **AVEVA PDMS 12.0.SP6** 并进入 **Design** 模块（打开任意项目）。
-2. 在终端执行实连检测：
+2. 在终端执行纯只读实连检测：
 
 ```powershell
 python .\server\test_mcp_server.py --live
@@ -88,9 +95,18 @@ python .\server\test_mcp_server.py --live
 {
   "ok": true,
   "addin": "PdmsMcpAddin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "clr": "2.0.50727.9188",
-  "capabilities": ["batch_query", "export_spec", "export_rvm"],
+  "capabilities": [
+    "batch_query",
+    "export_spec",
+    "export_rvm",
+    "elements_snapshot",
+    "getwork",
+    "rich_engineering_attrs",
+    "real_ppoints",
+    "spec_dtxr_mtxx"
+  ],
   "project": "YOUR_PROJECT",
   "user": "YOUR_USER",
   "mdb": "ALL",
@@ -104,7 +120,7 @@ python .\server\test_mcp_server.py --live
 
 ### 第 4 步：接入 AI 客户端
 
-将以下配置加入您的 AI 客户端 MCP 配置文件（请把 `<path-to-pdms-mcp>` 替换为您的实际仓库路径，注意 Windows 下反斜杠需要双写 `\\`）：
+将以下配置加入您的 AI 客户端 MCP 配置文件（请将 `<path-to-pdms-mcp>` 替换为您的实际仓库路径，注意 Windows 路径反斜杠需要双写 `\\`）：
 
 #### Antigravity（编辑 `C:\Users\<你的用户名>\.gemini\config\mcp_config.json`）
 
@@ -118,7 +134,7 @@ python .\server\test_mcp_server.py --live
       ],
       "env": {
         "PDMS_MCP_URL": "http://127.0.0.1:18500",
-        "PDMS_READONLY": "1",
+        "PDMS_READONLY": "0",
         "PYTHONUTF8": "1"
       }
     }
@@ -126,47 +142,47 @@ python .\server\test_mcp_server.py --live
 }
 ```
 
-> **提示**：
-> - `"PDMS_READONLY": "1"` 为**生产库只读保护锁**（强烈推荐在浏览生产项目时开启）：开启后 Python 侧会在发起 HTTP 请求前直接硬拦截 `pdms_set_ce`、`pdms_run_command` 和 `pdms_run_macro`，只放行全部只读查询与 v0.2.0 高速批查/导出接口；如需执行建模写入，将其改为 `"0"` 即可。
-> - 如果您的机器上安装了多个 Python 或启用了 WindowsApps 假快捷方式，建议把 `"command"` 写成真实 Python 绝对路径（可通过 `python -c "import sys; print(sys.executable)"` 获取）。
-> - 在 Antigravity 的 `Settings → General → MCP Tools` 中看到的是**调用权限控制（Allow / Ask / Deny）**而非服务器配置入口；如需免弹窗放行，可在那里添加 `pdms-12-sp6` 为 `Allow`（或仅放行只读工具，保留修改类工具弹窗确认）。
+> **安全锁与配置说明**：
+> - **默认可读写（`"PDMS_READONLY": "0"` 或省略该项）**：可直接查询并执行常规建模命令/宏；`DELETE`、`SAVEWORK`、`QUIT`、`FINISH`、`EXIT`、`UNCLAIM ALL` 仍受内置高危安全锁默认拦截。
+> - **开启生产库全局只读锁**：若只想让 AI 审查或导出生产项目模型、禁止任何写操作，只需把 `"PDMS_READONLY"` 改为 `"1"` 即可在 Python 端彻底硬拦截 `pdms_set_ce`、`pdms_run_command` 和 `pdms_run_macro`。
+> - **多 Python 环境提示**：若本机安装了多个 Python，建议把 `"command"` 写为真实 `python.exe` 绝对路径（通过 `python -c "import sys; print(sys.executable)"` 查看）。
 
 #### Claude Desktop / Cursor
 配置结构与上面完全一致，添加到对应的 `claude_desktop_config.json` 或 `.cursor/mcp.json` 中即可。
 
 ---
 
-## 内置 13 个 MCP 工具一览
+## 内置 15 个 MCP 工具一览
 
 | 工具名 | 类型 | 说明 |
 | :--- | :---: | :--- |
-| `pdms_health` | 只读 | 检查桥接在线状态、插件版本、能力列表、项目名、用户名、MDB 与当前 `CE` |
-| `pdms_get_ce` | 只读 | 获取当前选中构件（`CE`）类型、名称、引用号、父节点、常用属性及合法子类型 |
+| `pdms_health` | 只读 | 检查桥接在线状态、插件/服务端版本、能力列表、读写锁状态、项目名、用户名、MDB 与当前 `CE` |
+| `pdms_get_ce` | 只读 | 获取当前选中构件（`CE`）详情、常用工程属性、合法子类型与直接子成员（支持 `children_limit` 防溢出） |
 | `pdms_set_ce` | 导航 | 切换当前 `CE`（支持全名 `/SITE-01`、引用号 `=123/456` 或 `WORLD`；受 `PDMS_READONLY` 管控） |
-| `pdms_get_element` | 只读 | 查询任意指定构件的详情（不改变当前 `CE`） |
-| `pdms_get_hierarchy` | 只读 | 递归获取模型层级树（支持设置 `max_depth` 与 `max_nodes`） |
-| `pdms_get_attributes` | 只读 | 精确读取指定属性列表（如 `POS`、`ORI`、`XLEN`、`SPREF`），或 `all_valid=true` 读全量非空属性 |
-| `pdms_search_elements` | 只读 | 在指定根节点下按类型（如 `PIPE`/`WALL`/`BOX`）或名称关键字搜索 |
-| `pdms_get_schema_rules` | 只读 | 查询某元素类型的合法子类型与合法父级类型，建模前防踩坑 |
-| **`pdms_batch_query`** *(v0.2.0)* | **只读高速** | 单次请求 BFS 批量拉取整棵子树（最高 5,000 节点）的坐标、管口 `HREF/TREF/HPOS/TPOS`、规格与尺寸，提速 ~10x |
-| **`pdms_export_spec`** *(v0.2.0)* | **只读高速** | 直接遍历 `.NET DbElement` Catalogue/SPEC 数据库提取真实 `SPCO/CATREF` 管道等级库 JSON（不跑 PML 宏） |
-| **`pdms_export_rvm`** *(v0.2.0)* | **只读导出** | 带目标白名单校验的外部 `.rvm` 模型无损导出并自动恢复原 `CE`（零数据库写入） |
+| `pdms_get_element` | 只读 | 查询任意指定构件的详情（不改变当前 `CE`，支持 `children_limit` 防溢出） |
+| `pdms_get_hierarchy` | 只读 | 递归获取模型层级树（`max_depth` 上限 8，`max_nodes` 上限 5,000） |
+| `pdms_get_attributes` | 只读 | 精确读取指定属性列表（如 `POS`、`ORI`、`DTXR`、`MTXX`、`PARA`），或 `all_valid=true` 读全量非空属性 |
+| `pdms_search_elements` | 只读 | 在指定根节点下按元素类型（如 `PIPE`/`EQUI`/`VALV`/`WALL`/`BOX`）或名称关键字搜索 |
+| `pdms_get_schema_rules` | 只读 | 查询某元素类型的合法子类型与合法父级类型，建模前避免 `(2,851)` 报错 |
+| `pdms_batch_query` | 只读高速 | 单次请求 BFS 批量拉取子树节点与按专业筛选的五专业真实工程属性（默认 500 节点，上限 5,000） |
+| **`pdms_get_elements_snapshot`** *(v0.3.0)* | **只读高速** | 返回精确世界坐标 `world_pos`、3×3 世界旋转轴 `world_axes`、真实 P-Points（`HPOS/TPOS/HDIR/TDIR`、`APOS/LPOS/ADIR/LDIR/P3`、`P1`、`POSS/POSE`）、全专业属性、祖先链与有序 `member_refnos` |
+| `pdms_export_spec` *(v0.3.0 升级)* | 只读高速 | 直接通过 `.NET` API 遍历 Catalogue/SPEC 提取真实等级库 JSON（含 `DTXR/MTXX/STYP/SKEY/PARA/CATREF/DETREF`） |
+| `pdms_export_rvm` *(v0.3.0 修复)* | 只读导出 | 带目标白名单校验、二进制编码与 `REPRE LEVEL 6` 的外部 `.rvm` 模型无损导出并自动恢复原 `CE`（零数据库写入） |
+| **`pdms_getwork`** *(v0.3.0)* | **只读协同** | 检测当前 MDB 各设计库是否有团队新提交（`LatestSession > CurrentSession`），有更新或 `force=true` 时执行 `MDB.GetWork()` |
 | `pdms_run_command` | 执行 | 执行单条 PDMS/PML 指令，返回结果与精确 PDMS 错误号/原文（受 `PDMS_READONLY` 与高危拦截保护） |
 | `pdms_run_macro` | 执行 | 批量执行多行 `.mac` 宏脚本，支持自动定位 `target_ce`（受 `PDMS_READONLY` 与高危拦截保护） |
-
-> **搭配三维 AI 沙盒（如 POV）协同**：v0.2.0 的 `batch_query`、`export_spec` 与 `export_rvm` 为外部 3D 预览/沙盒工具（如 POV）提供了秒级只读同步通道，可在本地沙盒完成空间避障、碰撞校核与多模态截图复核后再按需人工审阅 `.mac` 回灌。
 
 ---
 
 ## 对话使用示例
 
-连上以后，您可以直接对 AI 用自然语言下指令：
+连上以后，您可以直接用自然语言指挥 AI：
 
 - **摸底项目结构**：“告诉我当前 PDMS 项目都有哪些 `SITE` 和 `ZONE`？”
-- **检查构件详情**：“读取我现在 PDMS 里选中的构件坐标、尺寸和 `SPEC`。”
-- **先校验再建模**：“先查一下在 `STRU` 下建墙体应该用 `PANE` 还是 `BOX`，确认无误后在 `/SITE-CIVIL` 里建一面 6m×3m×0.2m 的墙。”
-- **高速批量拉取与抽库**：“批量导出 `/ZONE-PIPE` 下的所有管件坐标与管口连接关系，并提取 `/A1A` 管道等级库。”
-- **排错与定位**：“为什么我刚才在 `SUBS` 下建 `NBOX` 报错了？帮我查一下当前数据库的合法成员类型。”
+- **读取真实工程参数与管口坐标**：“读取我当前选中管道分支的快照，列出每个阀门的材质（`MTXX`）、规格描述（`DTXR`）以及管口世界坐标与朝向。”
+- **团队协同刷新**：“检查一下当前项目设计库有没有同事的新提交，有的话帮我 `GetWork` 刷新。”
+- **导出模型给外部软件**：“把 `/SITE-EQUIP` 和 `/SITE-PIPE` 导出为 `D:\export\unit01.rvm`，让我导入 Navisworks / Blender 查看。”
+- **先校验规则再建模**：“先查一下在 `STRU` 下建墙体应该用 `PANE` 还是 `BOX`，确认无误后在 `/SITE-CIVIL` 里建一面 6m×3m×0.2m 的墙。”
 
 ---
 
@@ -176,7 +192,7 @@ python .\server\test_mcp_server.py --live
    - 确认 PDMS 12.0.SP6 的 **Design** 模块已启动；
    - 查看插件日志 `%TEMP%\pdms_mcp_addin.log` 确认是否出现 `PdmsMcpAddin started successfully`；
    - 打开 `DesignAddins.xml` 检查是否包含 `<string>PdmsMcpAddin</string>`。
-2. **安装时提示拒绝访问或文件被占用？**
+2. **安装或升级时提示拒绝访问或文件被占用？**
    - 说明 `des.exe` 仍在运行，请完全退出 PDMS 后重试；若 PDMS 安装在 `C:\Program Files (x86)\...`，请使用管理员权限打开 PowerShell 执行安装。
 3. **本机开了代理软件（如 Clash / V2Ray）会干扰连接吗？**
    - 不会。`pdms_mcp_server.py` 内部显式使用 `urllib.request.ProxyHandler({})` 强制直连回环地址。
@@ -197,11 +213,11 @@ pdms-mcp/
 ├── addin/
 │   ├── SimpleJson.cs          # 零依赖 JSON 编解码 (.NET 3.5)
 │   ├── LocalHttpBridge.cs     # 基于 TcpListener(127.0.0.1) 的轻量 HTTP 服务
-│   ├── PdmsService.cs         # PDMS Database / CommandLine 封装与高危指令保护
+│   ├── PdmsService.cs         # PDMS Database / Geometry / CommandLine 核心封装
 │   ├── PdmsMcpAddin.cs        # CAF IAddin 入口 + WinForms 主线程 Invoke 调度
 │   └── build.ps1              # .NET 3.5 (x86) 一键编译脚本
 ├── server/
-│   ├── pdms_mcp_server.py     # Python FastMCP stdio 服务端
+│   ├── pdms_mcp_server.py     # Python FastMCP stdio 服务端（15 个工具）
 │   └── test_mcp_server.py     # Mock 自动化测试 + --live 实连测试
 ├── scripts/
 │   ├── pdms_locate.ps1        # PDMS 安装目录自动探测辅助脚本
@@ -213,7 +229,7 @@ pdms-mcp/
 └── README.md
 ```
 
-在未安装 PDMS 的机器上也可以运行 Mock 集成测试来验证全部 13 个 MCP 工具与只读锁：
+在未安装 PDMS 的机器上也可以运行 Mock 集成测试，一次性验证全部 15 个 MCP 工具、默认可读写模式与双重安全锁：
 
 ```powershell
 python .\server\test_mcp_server.py

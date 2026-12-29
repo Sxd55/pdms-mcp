@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Aveva.Pdms.Database;
+using Aveva.Pdms.Geometry;
 using Aveva.Pdms.Shared;
 using Aveva.Pdms.Utilities.CommandLine;
 using Aveva.Pdms.Utilities.Messaging;
@@ -25,16 +26,108 @@ namespace PdmsMcpAddin
 
         private static readonly string[] DefaultSummaryAttrs = new string[]
         {
-            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI", "SPREF", "CATREF", "MATREF",
+            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI", "SPREF", "CATREF", "MATREF", "PSPEC",
+            "DTXR", "STYP", "MTXX", "WVOL",
             "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "BORE", "OWNER"
         };
+
+        private static readonly string[] PipingCompAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI",
+            "SPREF", "CATREF", "DETREF", "MATREF", "ISPEC", "CREF", "LSTUBE",
+            "DTXR", "STYP", "MTXX", "SKEY", "SHOP",
+            "ABORE", "LBORE", "ACON", "LCON", "ADIR", "LDIR", "APOS", "LPOS",
+            "ARRIVE", "LEAVE", "ANGL", "RADI", "PARA", "WVOL"
+        };
+
+        private static readonly string[] BranchAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "DUTY",
+            "PSPEC", "ISPEC", "TSPEC", "TEMP", "PRES",
+            "HBOR", "TBOR", "HCON", "TCON", "HPOS", "TPOS", "HDIR", "TDIR",
+            "HREF", "TREF", "HSTUBE", "WVOL"
+        };
+
+        private static readonly string[] PipeAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "DUTY",
+            "PSPEC", "ISPEC", "TSPEC", "TEMP", "PRES", "BORE", "WVOL"
+        };
+
+        private static readonly string[] NozzleAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI",
+            "CATREF", "SPREF", "CREF", "ISPEC", "DTXR", "MTXX",
+            "HEIGHT", "TEMP", "PRES", "PARA", "WVOL"
+        };
+
+        private static readonly string[] EquiAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "FUNC", "DUTY", "TEMP", "PRES",
+            "POS", "ORI", "WVOL"
+        };
+
+        private static readonly string[] SectionAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "ORI",
+            "SPREF", "CATREF", "MATREF", "DTXR", "MTXX", "GRAD",
+            "POSS", "POSE", "BANG", "JUSL", "CUTL", "WVOL"
+        };
+
+        private static readonly string[] CivilContainerAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "PURP", "POS", "ORI",
+            "MATREF", "MTXX", "THICK", "HEIG", "HEI", "WVOL"
+        };
+
+        private static readonly string[] PrimitiveAttrs = new string[]
+        {
+            "NAME", "TYPE", "DESC", "POS", "ORI",
+            "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "DTOP", "DBOT",
+            "XTOP", "YTOP", "XBOT", "YBOT", "XOFF", "YOFF", "RINS", "ROUT",
+            "ANGL", "RADI", "WVOL"
+        };
+
+        private static readonly HashSet<string> PipingCompTypeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "VALV", "VALVE", "ELBO", "ELBOW", "BEND", "TEE", "REDU", "REDUCER",
+            "FLAN", "FLANGE", "GASK", "GASKET", "INST", "INSTRUMENT",
+            "CAP", "OLET", "UNIO", "UNION", "FILT", "FILTER",
+            "PCOM", "ATTA", "FBLI", "COUP", "TRAP", "VTWA", "VFWA", "CROSS", "CROS"
+        };
+
+        private static readonly HashSet<string> PrimitiveTypeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "BOX", "TREAD", "CYLI", "CYLINDER", "CONE", "SNOU", "SNOUT",
+            "DISH", "PYRA", "PYRAMID", "CTOR", "CTORUS", "RTOR", "RTORUS",
+            "EXTR", "EXTRUSION", "REVO", "REVOLUTION", "POHE", "NBOX", "NCYL", "NCYLI"
+        };
+
+        private static string[] SelectAttrsForType(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName)) return BatchDefaultAttrs;
+            if (PipingCompTypeSet.Contains(typeName)) return PipingCompAttrs;
+            if (string.Equals(typeName, "BRAN", StringComparison.OrdinalIgnoreCase)) return BranchAttrs;
+            if (string.Equals(typeName, "PIPE", StringComparison.OrdinalIgnoreCase)) return PipeAttrs;
+            if (string.Equals(typeName, "NOZZ", StringComparison.OrdinalIgnoreCase)) return NozzleAttrs;
+            if (string.Equals(typeName, "EQUI", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(typeName, "SUBE", StringComparison.OrdinalIgnoreCase)) return EquiAttrs;
+            if (string.Equals(typeName, "SCTN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(typeName, "GENSEC", StringComparison.OrdinalIgnoreCase)) return SectionAttrs;
+            if (PrimitiveTypeSet.Contains(typeName)) return PrimitiveAttrs;
+            return CivilContainerAttrs;
+        }
 
         private static readonly string[] BatchDefaultAttrs = new string[]
         {
             "NAME", "TYPE", "DESC", "PURP", "POS", "ORI", "SPREF", "CATREF", "MATREF", "PSPEC",
-            "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "DTOP", "DBOT", "BORE", "ABORE", "LBORE",
-            "ANGL", "RADI", "HPOS", "TPOS", "HDIR", "TDIR", "HBOR", "TBOR", "HCON", "TCON",
-            "HREF", "TREF", "CREF", "POSS", "POSE", "BANG"
+            "DTXR", "STYP", "MTXX", "SKEY", "ISPEC", "TSPEC", "LSTUBE", "HSTUBE", "WVOL",
+            "XLEN", "YLEN", "ZLEN", "HEIG", "HEI", "DIAM", "DTOP", "DBOT",
+            "XTOP", "YTOP", "XBOT", "YBOT", "XOFF", "YOFF", "RINS", "ROUT",
+            "BORE", "ABORE", "LBORE", "ACON", "LCON", "ADIR", "LDIR", "APOS", "LPOS",
+            "ANGL", "RADI", "PARA", "SHOP", "JUSL", "CUTL", "THICK", "HEIGHT",
+            "HPOS", "TPOS", "HDIR", "TDIR", "HBOR", "TBOR", "HCON", "TCON",
+            "HREF", "TREF", "CREF", "POSS", "POSE", "BANG", "ARRIVE", "LEAVE"
         };
 
         public static Dictionary<string, object> GetHealth()
@@ -42,9 +135,19 @@ namespace PdmsMcpAddin
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = true;
             res["addin"] = "PdmsMcpAddin";
-            res["version"] = "0.2.0";
+            res["version"] = "0.3.0";
             res["clr"] = Environment.Version.ToString();
-            res["capabilities"] = new List<object> { "batch_query", "export_spec", "export_rvm" };
+            res["capabilities"] = new List<object>
+            {
+                "batch_query",
+                "export_spec",
+                "export_rvm",
+                "elements_snapshot",
+                "getwork",
+                "rich_engineering_attrs",
+                "real_ppoints",
+                "spec_dtxr_mtxx"
+            };
 
             try
             {
@@ -73,13 +176,18 @@ namespace PdmsMcpAddin
 
         public static Dictionary<string, object> GetCurrentElementInfo(bool includeChildren)
         {
+            return GetCurrentElementInfo(includeChildren, 200);
+        }
+
+        public static Dictionary<string, object> GetCurrentElementInfo(bool includeChildren, int childrenLimit)
+        {
             DbElement ce = CurrentElement.Element;
             if (ce == null || ce.IsNull || !ce.IsValid)
                 return Fail("NO_CE", "Current element (CE) is null or invalid.");
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = true;
-            res["element"] = DescribeElement(ce, includeChildren);
+            res["element"] = DescribeElement(ce, includeChildren, childrenLimit);
             return res;
         }
 
@@ -98,13 +206,18 @@ namespace PdmsMcpAddin
 
         public static Dictionary<string, object> GetElementInfo(string target, bool includeChildren)
         {
+            return GetElementInfo(target, includeChildren, 200);
+        }
+
+        public static Dictionary<string, object> GetElementInfo(string target, bool includeChildren, int childrenLimit)
+        {
             DbElement el = string.IsNullOrEmpty(target) ? CurrentElement.Element : ResolveElement(target);
             if (el == null || el.IsNull || !el.IsValid)
                 return Fail("NOT_FOUND", "Element not found: " + target);
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = true;
-            res["element"] = DescribeElement(el, includeChildren);
+            res["element"] = DescribeElement(el, includeChildren, childrenLimit);
             return res;
         }
 
@@ -113,7 +226,7 @@ namespace PdmsMcpAddin
             if (maxDepth < 1) maxDepth = 1;
             if (maxDepth > 8) maxDepth = 8;
             if (maxNodes < 1) maxNodes = 50;
-            if (maxNodes > 1000) maxNodes = 1000;
+            if (maxNodes > 5000) maxNodes = 5000;
 
             DbElement root = string.IsNullOrEmpty(target) ? CurrentElement.Element : ResolveElement(target);
             if (root == null || root.IsNull || !root.IsValid)
@@ -179,7 +292,10 @@ namespace PdmsMcpAddin
                     DbAttribute dba = DbAttribute.GetDbAttribute(aName);
                     if (dba == null) continue;
                     string val = "";
-                    if (el.GetValidAsString(dba, ref val) && !string.IsNullOrEmpty(val))
+                    if (el.GetValidAsString(dba, ref val) &&
+                        !string.IsNullOrEmpty(val) &&
+                        !string.Equals(val, "unset", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(val, "Nulref", StringComparison.OrdinalIgnoreCase))
                         attrs[aName] = val;
                 }
             }
@@ -295,7 +411,7 @@ namespace PdmsMcpAddin
         }
 
         /// <summary>
-        /// v0.2.0 高速只读批查：单次请求遍历整棵子树，批量返回所有节点层级关系、世界坐标、管口拓扑与几何尺寸（零数据库写入）。
+        /// v0.3.0 高速只读批查：单次请求遍历整棵子树，按专业精确返回所有节点层级关系、世界坐标、管口拓扑与真实工程属性（零数据库写入）。
         /// </summary>
         public static Dictionary<string, object> BatchQuery(string target, int maxDepth, int maxNodes, List<string> attrNames)
         {
@@ -308,16 +424,21 @@ namespace PdmsMcpAddin
             if (root == null || root.IsNull || !root.IsValid)
                 return Fail("NOT_FOUND", "Root element not found: " + target);
 
-            // 预先解析待读取的 DbAttribute 句柄，避免循环内重复查找
-            List<string> reqNames = (attrNames != null && attrNames.Count > 0) ? attrNames : new List<string>(BatchDefaultAttrs);
-            List<KeyValuePair<string, DbAttribute>> resolvedAttrs = new List<KeyValuePair<string, DbAttribute>>();
-            foreach (string raw in reqNames)
+            bool hasCustomAttrs = (attrNames != null && attrNames.Count > 0);
+            List<KeyValuePair<string, DbAttribute>> customResolved = null;
+            Dictionary<string, DbAttribute> attrHandleCache = new Dictionary<string, DbAttribute>(StringComparer.OrdinalIgnoreCase);
+
+            if (hasCustomAttrs)
             {
-                if (string.IsNullOrEmpty(raw)) continue;
-                string up = raw.Trim().ToUpperInvariant();
-                DbAttribute dba = DbAttribute.GetDbAttribute(up);
-                if (dba != null)
-                    resolvedAttrs.Add(new KeyValuePair<string, DbAttribute>(up, dba));
+                customResolved = new List<KeyValuePair<string, DbAttribute>>();
+                foreach (string raw in attrNames)
+                {
+                    if (string.IsNullOrEmpty(raw)) continue;
+                    string up = raw.Trim().ToUpperInvariant();
+                    DbAttribute dba = DbAttribute.GetDbAttribute(up);
+                    if (dba != null)
+                        customResolved.Add(new KeyValuePair<string, DbAttribute>(up, dba));
+                }
             }
 
             List<object> nodes = new List<object>();
@@ -334,27 +455,58 @@ namespace PdmsMcpAddin
                 }
                 BatchQueueItem item = q.Dequeue();
                 DbElement el = item.Element;
-                if (el == null || el.IsNull || !el.IsValid) continue;
+                if (el == null || el.IsNull || !el.IsValid || SafeIsDeleted(el)) continue;
 
                 string refno = GetRefNoString(el);
+                string typeName = GetTypeName(el);
                 Dictionary<string, object> rec = new Dictionary<string, object>();
                 rec["refno"] = refno;
                 rec["parent_refno"] = item.ParentRefNo;
                 rec["depth"] = item.Depth;
-                rec["type"] = GetTypeName(el);
+                rec["type"] = typeName;
                 rec["name"] = GetSafeAttr(el, "NAME");
 
                 Dictionary<string, object> ad = new Dictionary<string, object>();
-                for (int i = 0; i < resolvedAttrs.Count; i++)
+                if (hasCustomAttrs)
                 {
-                    KeyValuePair<string, DbAttribute> kv = resolvedAttrs[i];
-                    try
+                    for (int i = 0; i < customResolved.Count; i++)
                     {
-                        string val = "";
-                        if (el.GetValidAsString(kv.Value, ref val) && !string.IsNullOrEmpty(val))
-                            ad[kv.Key] = val;
+                        KeyValuePair<string, DbAttribute> kv = customResolved[i];
+                        try
+                        {
+                            string val = "";
+                            if (el.GetValidAsString(kv.Value, ref val) && !string.IsNullOrEmpty(val))
+                                ad[kv.Key] = val;
+                        }
+                        catch { }
                     }
-                    catch { }
+                }
+                else
+                {
+                    string[] typeAttrs = SelectAttrsForType(typeName);
+                    for (int i = 0; i < typeAttrs.Length; i++)
+                    {
+                        string an = typeAttrs[i];
+                        DbAttribute dba;
+                        if (!attrHandleCache.TryGetValue(an, out dba))
+                        {
+                            dba = DbAttribute.GetDbAttribute(an);
+                            attrHandleCache[an] = dba;
+                        }
+                        if (dba == null) continue;
+                        try
+                        {
+                            string val = "";
+                            if (el.GetValidAsString(dba, ref val) &&
+                                !string.IsNullOrEmpty(val) &&
+                                !string.Equals(val, "unset", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(val, "Nulref", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ad[an] = val;
+                            }
+                        }
+                        catch { }
+                    }
                 }
                 rec["attributes"] = ad;
                 nodes.Add(rec);
@@ -476,14 +628,22 @@ namespace PdmsMcpAddin
                     {
                         string spref = GetSafeAttr(cur, "NAME") ?? GetRefNoString(cur);
                         string catref = GetSafeAttr(cur, "CATREF") ?? "";
-                        string desc = GetSafeAttr(cur, "DESC") ?? "";
-                        string stype = GetSafeAttr(cur, "STYPE") ?? "DEFAULT";
+                        string detref = GetSafeAttr(cur, "DETREF") ?? "";
+                        string matxt = GetSafeAttr(cur, "MATXT") ?? "";
+                        string dtxr = GetSafeAttr(cur, "DTXR") ?? "";
+                        string mtxx = GetSafeAttr(cur, "MTXX") ?? "";
+                        string styp = GetSafeAttr(cur, "STYP") ?? GetSafeAttr(cur, "STYPE") ?? "";
+                        string skey = GetSafeAttr(cur, "SKEY") ?? "";
+                        string desc = !string.IsNullOrEmpty(dtxr) && !string.Equals(dtxr, "unset", StringComparison.OrdinalIgnoreCase)
+                            ? dtxr
+                            : (GetSafeAttr(cur, "DESC") ?? "");
                         string gtype = GetSafeAttr(cur, "TYPE") ?? "";
                         string pbor0 = GetSafeAttr(cur, "PBOR0") ?? GetSafeAttr(cur, "BORE") ?? "";
                         string pbor2 = GetSafeAttr(cur, "PBOR2") ?? "";
-                        string conn = GetSafeAttr(cur, "PCON0") ?? GetSafeAttr(cur, "CONN") ?? "BWD";
+                        string conn = GetSafeAttr(cur, "PCON0") ?? GetSafeAttr(cur, "CONN") ?? "";
+                        string para = "";
 
-                        // 尝试顺着 CATREF 读取真实几何类型 GTYPE
+                        // 顺着 CATREF 读取真实几何类型 GTYPE 与真实参数列表 PARA（含外径/壁厚/面距/法兰外径）
                         if (!string.IsNullOrEmpty(catref))
                         {
                             try
@@ -493,9 +653,14 @@ namespace PdmsMcpAddin
                                 {
                                     string cg = GetSafeAttr(catEl, "GTYPE");
                                     if (!string.IsNullOrEmpty(cg)) gtype = cg;
-                                    string para = GetSafeAttr(catEl, "PARA");
-                                    if (!string.IsNullOrEmpty(para) && string.IsNullOrEmpty(pbor0))
-                                        pbor0 = para;
+                                    string cp = GetSafeAttr(catEl, "PARA");
+                                    if (!string.IsNullOrEmpty(cp))
+                                    {
+                                        para = cp;
+                                        if (string.IsNullOrEmpty(pbor0)) pbor0 = cp;
+                                    }
+                                    if (string.IsNullOrEmpty(skey))
+                                        skey = GetSafeAttr(catEl, "SKEY") ?? "";
                                 }
                             }
                             catch { }
@@ -504,8 +669,14 @@ namespace PdmsMcpAddin
                         Dictionary<string, object> row = new Dictionary<string, object>();
                         row["spref"] = spref;
                         row["catref"] = catref;
+                        row["detref"] = detref;
+                        row["matxt"] = matxt;
                         row["gtype"] = gtype;
-                        row["stype"] = stype;
+                        row["stype"] = !string.IsNullOrEmpty(styp) && !string.Equals(styp, "unset", StringComparison.OrdinalIgnoreCase) ? styp : "DEFAULT";
+                        row["dtxr"] = dtxr;
+                        row["mtxx"] = mtxx;
+                        row["skey"] = skey;
+                        row["para"] = para;
                         row["pbor0"] = pbor0;
                         row["pbor2"] = pbor2;
                         row["connection"] = conn;
@@ -529,6 +700,7 @@ namespace PdmsMcpAddin
                 spDict["description"] = spDesc;
                 spDict["material"] = spMat;
                 spDict["item_count"] = items.Count;
+                spDict["truncated"] = (q.Count > 0);
                 spDict["items"] = items;
                 specsOut.Add(spDict);
             }
@@ -575,9 +747,38 @@ namespace PdmsMcpAddin
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("EXPORT FILE /" + shortOut + " OVER");
+            sb.AppendLine("EXPORT ENCODING BINARY");
+            sb.AppendLine("handle any");
+            sb.AppendLine("endhandle");
+            sb.AppendLine("EXPORT HOLES ON");
+            sb.AppendLine("handle any");
+            sb.AppendLine("endhandle");
             sb.AppendLine(autocolour ? "EXPORT AUTOCOLOUR ON" : "EXPORT AUTOCOLOUR OFF");
+            sb.AppendLine("handle any");
+            sb.AppendLine("endhandle");
+            string[] repreLines = new string[]
+            {
+                "REPRE LEVEL 6",
+                "REPRE LEVEL PIPE 6",
+                "REPRE LEVEL NOZZ 6",
+                "REPRE LEVEL STRU 6",
+                "REPRE HOLES ON",
+                "REPRE TUBE ON",
+                "REPRE OBST OFF",
+                "REPRE INSU OFF"
+            };
+            for (int r = 0; r < repreLines.Length; r++)
+            {
+                sb.AppendLine(repreLines[r]);
+                sb.AppendLine("handle any");
+                sb.AppendLine("endhandle");
+            }
             for (int i = 0; i < safeTargets.Count; i++)
-                sb.AppendLine("EXPORT ADD " + safeTargets[i]);
+            {
+                sb.AppendLine("EXPORT " + safeTargets[i]);
+                sb.AppendLine("handle any");
+                sb.AppendLine("endhandle");
+            }
             sb.AppendLine("EXPORT FINISH");
 
             try
@@ -603,6 +804,446 @@ namespace PdmsMcpAddin
                 }
                 catch { }
             }
+        }
+
+        /// <summary>
+        /// v0.3.0 纯只读团队协同刷新：检查设计库是否存在他人新提交（LatestSession > CurrentSession），仅在有新会话或 force=true 时调用 MDB.GetWork()。
+        /// </summary>
+        public static Dictionary<string, object> CheckOrRunGetWork(bool force)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            MDB mdb = MDB.CurrentMDB;
+            if (mdb == null)
+                return Fail("NO_MDB", "Current MDB is not open.");
+
+            List<object> staleDbs = new List<object>();
+            bool hasNewer = false;
+            try
+            {
+                Db[] dbs = mdb.GetDBArray(DbType.Design);
+                if (dbs != null)
+                {
+                    for (int i = 0; i < dbs.Length; i++)
+                    {
+                        Db db = dbs[i];
+                        if (db == null) continue;
+                        try
+                        {
+                            DbSession cur = db.CurrentSession;
+                            DbSession latest = db.LatestSessionOnDb;
+                            int curNo = cur != null ? cur.SessionNumber : 0;
+                            int latNo = latest != null ? latest.SessionNumber : curNo;
+                            if (latNo > curNo)
+                            {
+                                hasNewer = true;
+                                Dictionary<string, object> dInfo = new Dictionary<string, object>();
+                                dInfo["name"] = db.Name;
+                                dInfo["number"] = db.Number;
+                                dInfo["current_session"] = curNo;
+                                dInfo["latest_session"] = latNo;
+                                staleDbs.Add(dInfo);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+
+            bool didGetWork = false;
+            if (force || hasNewer)
+            {
+                try
+                {
+                    didGetWork = mdb.GetWork();
+                }
+                catch (Exception ex)
+                {
+                    return Fail("GETWORK_ERROR", "MDB.GetWork failed: " + ex.Message);
+                }
+            }
+
+            res["ok"] = true;
+            res["has_newer_sessions"] = hasNewer;
+            res["did_getwork"] = didGetWork;
+            res["updated_dbs"] = staleDbs;
+            return res;
+        }
+
+        private sealed class SnapQueueItem
+        {
+            public readonly DbElement Element;
+            public readonly string KnownParentRef;
+            public readonly int KnownOrderIndex;
+
+            public SnapQueueItem(DbElement el, string parentRef, int orderIdx)
+            {
+                Element = el;
+                KnownParentRef = parentRef;
+                KnownOrderIndex = orderIdx;
+            }
+        }
+
+        /// <summary>
+        /// v0.3.0 高速纯只读结构化快照接口：BFS 直传父引用与子顺位（消除 O(N^2) 扫描），
+        /// 一次返回世界坐标 (WPOS)、精确 3x3 世界旋转轴 (WORI)、真实 P-Points 端面坐标/方向及全专业工程属性。
+        /// </summary>
+        public static Dictionary<string, object> GetElementsSnapshot(
+            List<string> targets,
+            bool includeChildren,
+            bool includeAncestors,
+            int maxNodes)
+        {
+            if (maxNodes < 1) maxNodes = 200;
+            if (maxNodes > 5000) maxNodes = 5000;
+
+            DbElement world = null;
+            try
+            {
+                MDB mdb = MDB.CurrentMDB;
+                if (mdb != null) world = mdb.GetFirstWorld(DbType.Design);
+            }
+            catch { }
+
+            List<DbElement> roots = new List<DbElement>();
+            if (targets == null || targets.Count == 0)
+            {
+                DbElement ce = CurrentElement.Element;
+                if (ce != null && !ce.IsNull && ce.IsValid) roots.Add(ce);
+            }
+            else
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    DbElement el = ResolveElement(targets[i]);
+                    if (el != null && !el.IsNull && el.IsValid && !SafeIsDeleted(el))
+                        roots.Add(el);
+                }
+            }
+
+            List<object> snapshots = new List<object>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool truncated = false;
+            Queue<SnapQueueItem> q = new Queue<SnapQueueItem>();
+            for (int i = 0; i < roots.Count; i++) q.Enqueue(new SnapQueueItem(roots[i], null, -1));
+
+            while (q.Count > 0)
+            {
+                if (snapshots.Count >= maxNodes)
+                {
+                    truncated = true;
+                    break;
+                }
+                SnapQueueItem item = q.Dequeue();
+                DbElement el = item.Element;
+                if (el == null || el.IsNull || !el.IsValid || SafeIsDeleted(el)) continue;
+                string rn = GetRefNoString(el);
+                if (string.IsNullOrEmpty(rn) || seen.Contains(rn)) continue;
+                seen.Add(rn);
+
+                DbElement[] kids = null;
+                bool isBranch = string.Equals(GetTypeName(el), "BRAN", StringComparison.OrdinalIgnoreCase);
+                if (includeChildren || isBranch)
+                {
+                    try { kids = el.Members(); } catch { kids = null; }
+                }
+
+                snapshots.Add(BuildElementSnapshot(
+                    el,
+                    includeAncestors,
+                    isBranch || includeChildren,
+                    world,
+                    item.KnownParentRef,
+                    item.KnownOrderIndex,
+                    kids));
+
+                if (includeChildren && kids != null)
+                {
+                    for (int i = 0; i < kids.Length; i++)
+                        q.Enqueue(new SnapQueueItem(kids[i], rn, i));
+                }
+            }
+
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["count"] = snapshots.Count;
+            res["truncated"] = truncated;
+            res["snapshots"] = snapshots;
+            return res;
+        }
+
+        private static bool SafeIsDeleted(DbElement el)
+        {
+            try { return el.IsDeleted; }
+            catch { return false; }
+        }
+
+        private static Dictionary<string, object> BuildElementSnapshot(
+            DbElement el,
+            bool includeAncestors,
+            bool includeMemberRefnos,
+            DbElement world,
+            string knownParentRef,
+            int knownOrderIndex,
+            DbElement[] preloadedKids)
+        {
+            string refno = GetRefNoString(el);
+            string typeName = GetTypeName(el);
+            string name = GetSafeAttr(el, "NAME");
+            string parentRefno = knownParentRef;
+            int orderIndex = knownOrderIndex >= 0 ? knownOrderIndex : 0;
+
+            if (string.IsNullOrEmpty(parentRefno) || knownOrderIndex < 0)
+            {
+                try
+                {
+                    DbElement owner = el.Owner;
+                    if (owner != null && !owner.IsNull && owner.IsValid)
+                    {
+                        parentRefno = GetRefNoString(owner);
+                        if (knownOrderIndex < 0)
+                        {
+                            try
+                            {
+                                DbElement[] sibs = owner.Members();
+                                if (sibs != null)
+                                {
+                                    for (int i = 0; i < sibs.Length; i++)
+                                    {
+                                        if (string.Equals(GetRefNoString(sibs[i]), refno, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            orderIndex = i;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            Dictionary<string, object> snap = new Dictionary<string, object>();
+            snap["refno"] = refno;
+            snap["parent_refno"] = parentRefno;
+            snap["order_index"] = orderIndex;
+            snap["type"] = typeName;
+            snap["name"] = name;
+
+            // 1. 精确世界坐标 (WPOS) 与世界 3x3 旋转轴 (WORI)
+            List<object> wpos = TryGetWorldPos(el, "POS", world);
+            if (wpos != null) snap["world_pos"] = wpos;
+
+            List<object> waxes = TryGetWorldAxes(el, "ORI", world);
+            if (waxes != null) snap["world_axes"] = waxes;
+
+            // 对 BRAN / SCTN / 管件 / 管口补充精确世界端面坐标与世界方向（真实 P-Points 零推算）
+            if (string.Equals(typeName, "BRAN", StringComparison.OrdinalIgnoreCase))
+            {
+                List<object> hp = TryGetWorldPos(el, "HPOS", world);
+                List<object> tp = TryGetWorldPos(el, "TPOS", world);
+                List<object> hd = TryGetWorldDir(el, "HDIR", world);
+                List<object> td = TryGetWorldDir(el, "TDIR", world);
+                if (hp != null) snap["hpos_world"] = hp;
+                if (tp != null) snap["tpos_world"] = tp;
+                if (hd != null) snap["hdir_world"] = hd;
+                if (td != null) snap["tdir_world"] = td;
+            }
+            else if (string.Equals(typeName, "SCTN", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(typeName, "GENSEC", StringComparison.OrdinalIgnoreCase))
+            {
+                List<object> ps = TryGetWorldPos(el, "POSS", world);
+                List<object> pe = TryGetWorldPos(el, "POSE", world);
+                if (ps != null) snap["poss_world"] = ps;
+                if (pe != null) snap["pose_world"] = pe;
+            }
+            else if (PipingCompTypeSet.Contains(typeName))
+            {
+                List<object> ap = TryGetWorldPos(el, "APOS", world);
+                List<object> lp = TryGetWorldPos(el, "LPOS", world);
+                List<object> adir = TryGetWorldDir(el, "ADIR", world);
+                List<object> ldir = TryGetWorldDir(el, "LDIR", world);
+                if (ap != null) snap["apos_world"] = ap;
+                if (lp != null) snap["lpos_world"] = lp;
+                if (adir != null) snap["adir_world"] = adir;
+                if (ldir != null) snap["ldir_world"] = ldir;
+                if (string.Equals(typeName, "TEE", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(typeName, "OLET", StringComparison.OrdinalIgnoreCase))
+                {
+                    List<object> p3 = TryGetWorldPosIndexed(el, "PPOS", 3, world);
+                    List<object> p3d = TryGetWorldDirIndexed(el, "PDIR", 3, world);
+                    if (p3 != null) snap["p3_world"] = p3;
+                    if (p3d != null) snap["p3dir_world"] = p3d;
+                }
+            }
+            else if (string.Equals(typeName, "NOZZ", StringComparison.OrdinalIgnoreCase))
+            {
+                List<object> np1 = TryGetWorldPosIndexed(el, "PPOS", 1, world);
+                List<object> np1d = TryGetWorldDirIndexed(el, "PDIR", 1, world);
+                if (np1 != null) snap["p1_world"] = np1;
+                if (np1d != null) snap["p1dir_world"] = np1d;
+            }
+
+            // 2. 按专业精确采集真实工程与几何属性（全量抓取 DTXR/STYP/MTXX/WVOL/PARA 等）
+            string[] attrList = SelectAttrsForType(typeName);
+            Dictionary<string, object> attrs = new Dictionary<string, object>();
+            for (int i = 0; i < attrList.Length; i++)
+            {
+                string an = attrList[i];
+                string val = GetSafeAttr(el, an);
+                if (!string.IsNullOrEmpty(val) &&
+                    !string.Equals(val, "unset", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(val, "Nulref", StringComparison.OrdinalIgnoreCase))
+                {
+                    attrs[an] = val;
+                }
+            }
+            snap["attributes"] = attrs;
+
+            // 3. 可选祖先链（按从顶层 SITE 到直接父级排序，便于完整还原所属容器层级）
+            if (includeAncestors)
+            {
+                List<object> ancestors = new List<object>();
+                try
+                {
+                    DbElement cur = el.Owner;
+                    int guard = 0;
+                    while (cur != null && !cur.IsNull && cur.IsValid && guard++ < 16)
+                    {
+                        string ct = GetTypeName(cur);
+                        if (string.Equals(ct, "WORL", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(ct, "WORLD", StringComparison.OrdinalIgnoreCase))
+                            break;
+                        string crn = GetRefNoString(cur);
+                        string cprn = null;
+                        try
+                        {
+                            DbElement co = cur.Owner;
+                            if (co != null && !co.IsNull && co.IsValid)
+                            {
+                                string cot = GetTypeName(co);
+                                if (!string.Equals(cot, "WORL", StringComparison.OrdinalIgnoreCase) &&
+                                    !string.Equals(cot, "WORLD", StringComparison.OrdinalIgnoreCase))
+                                    cprn = GetRefNoString(co);
+                            }
+                        }
+                        catch { }
+                        Dictionary<string, object> anc = new Dictionary<string, object>();
+                        anc["refno"] = crn;
+                        anc["parent_refno"] = cprn;
+                        anc["type"] = ct;
+                        anc["name"] = GetSafeAttr(cur, "NAME");
+                        List<object> awp = TryGetWorldPos(cur, "POS", world);
+                        if (awp != null) anc["world_pos"] = awp;
+                        List<object> awa = TryGetWorldAxes(cur, "ORI", world);
+                        if (awa != null) anc["world_axes"] = awa;
+                        ancestors.Add(anc);
+                        cur = cur.Owner;
+                    }
+                    ancestors.Reverse();
+                }
+                catch { }
+                snap["ancestors"] = ancestors;
+            }
+
+            // 4. 可选有序子成员 RefNo 列表（确保 BRAN 内管件顺位与 PDMS 100% 一致）
+            if (includeMemberRefnos)
+            {
+                List<object> mrefs = new List<object>();
+                try
+                {
+                    DbElement[] kids = preloadedKids != null ? preloadedKids : el.Members();
+                    if (kids != null)
+                    {
+                        int lim = Math.Min(kids.Length, 1000);
+                        for (int i = 0; i < lim; i++)
+                        {
+                            string krn = GetRefNoString(kids[i]);
+                            if (!string.IsNullOrEmpty(krn)) mrefs.Add(krn);
+                        }
+                    }
+                }
+                catch { }
+                snap["member_refnos"] = mrefs;
+            }
+
+            return snap;
+        }
+
+        private static List<object> TryGetWorldPos(DbElement el, string attrName, DbElement world)
+        {
+            return TryGetWorldPosIndexed(el, attrName, 0, world);
+        }
+
+        private static List<object> TryGetWorldPosIndexed(DbElement el, string attrName, int index, DbElement world)
+        {
+            try
+            {
+                DbAttribute dba = DbAttribute.GetDbAttribute(attrName);
+                if (dba == null || !el.IsAttributeValid(dba)) return null;
+                Position p = (world != null && !world.IsNull && world.IsValid)
+                    ? el.GetPosition(dba, index, world)
+                    : el.GetPosition(dba, index);
+                if (p == null) return null;
+                return new List<object>
+                {
+                    Math.Round(p.X, 3),
+                    Math.Round(p.Y, 3),
+                    Math.Round(p.Z, 3)
+                };
+            }
+            catch { return null; }
+        }
+
+        private static List<object> TryGetWorldAxes(DbElement el, string attrName, DbElement world)
+        {
+            try
+            {
+                DbAttribute dba = DbAttribute.GetDbAttribute(attrName);
+                if (dba == null || !el.IsAttributeValid(dba)) return null;
+                Orientation ori = (world != null && !world.IsNull && world.IsValid)
+                    ? el.GetOrientation(dba, 0, world)
+                    : el.GetOrientation(dba);
+                if (ori == null) return null;
+                Direction xd = ori.XDir();
+                Direction yd = ori.YDir();
+                Direction zd = ori.ZDir();
+                if (xd == null || yd == null || zd == null) return null;
+                return new List<object>
+                {
+                    new List<object> { Math.Round(xd.East, 6), Math.Round(xd.North, 6), Math.Round(xd.Up, 6) },
+                    new List<object> { Math.Round(yd.East, 6), Math.Round(yd.North, 6), Math.Round(yd.Up, 6) },
+                    new List<object> { Math.Round(zd.East, 6), Math.Round(zd.North, 6), Math.Round(zd.Up, 6) }
+                };
+            }
+            catch { return null; }
+        }
+
+        private static List<object> TryGetWorldDir(DbElement el, string attrName, DbElement world)
+        {
+            return TryGetWorldDirIndexed(el, attrName, 0, world);
+        }
+
+        private static List<object> TryGetWorldDirIndexed(DbElement el, string attrName, int index, DbElement world)
+        {
+            try
+            {
+                DbAttribute dba = DbAttribute.GetDbAttribute(attrName);
+                if (dba == null || !el.IsAttributeValid(dba)) return null;
+                Direction d = (world != null && !world.IsNull && world.IsValid)
+                    ? el.GetDirection(dba, index, world)
+                    : el.GetDirection(dba, index);
+                if (d == null) return null;
+                return new List<object>
+                {
+                    Math.Round(d.East, 6),
+                    Math.Round(d.North, 6),
+                    Math.Round(d.Up, 6)
+                };
+            }
+            catch { return null; }
         }
 
         private static string GetRefNoString(DbElement el)
@@ -752,8 +1393,11 @@ namespace PdmsMcpAddin
             return node;
         }
 
-        private static Dictionary<string, object> DescribeElement(DbElement el, bool includeChildren)
+        private static Dictionary<string, object> DescribeElement(DbElement el, bool includeChildren, int childrenLimit)
         {
+            if (childrenLimit < 1) childrenLimit = 50;
+            if (childrenLimit > 1000) childrenLimit = 1000;
+
             Dictionary<string, object> d = SummarizeElement(el);
             try
             {
@@ -766,7 +1410,9 @@ namespace PdmsMcpAddin
             foreach (string aName in DefaultSummaryAttrs)
             {
                 string val = GetSafeAttr(el, aName);
-                if (!string.IsNullOrEmpty(val))
+                if (!string.IsNullOrEmpty(val) &&
+                    !string.Equals(val, "unset", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(val, "Nulref", StringComparison.OrdinalIgnoreCase))
                     summaryAttrs[aName] = val;
             }
             d["attributes"] = summaryAttrs;
@@ -795,10 +1441,11 @@ namespace PdmsMcpAddin
                     DbElement[] members = el.Members();
                     if (members != null)
                     {
-                        int limit = Math.Min(members.Length, 200);
+                        int limit = Math.Min(members.Length, childrenLimit);
                         for (int i = 0; i < limit; i++)
                             children.Add(SummarizeElement(members[i]));
                         d["children_total"] = members.Length;
+                        d["children_truncated"] = (members.Length > limit);
                     }
                 }
                 catch { }

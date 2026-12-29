@@ -12,7 +12,7 @@ namespace PdmsMcpAddin
     public class PdmsMcpAddinMain : IAddin
     {
         private const int DefaultPort = 18500;
-        private const int UiTimeoutMs = 60000;
+        private const int UiTimeoutMs = 85000;
 
         private Control _uiInvoker;
         private LocalHttpBridge _bridge;
@@ -112,7 +112,8 @@ namespace PdmsMcpAddin
             if (p == "/api/ce")
             {
                 bool incChildren = GetBool(body, "include_children", true);
-                return InvokeOnPdmsThread(delegate { return PdmsService.GetCurrentElementInfo(incChildren); });
+                int childrenLimit = GetInt(body, "children_limit", 200);
+                return InvokeOnPdmsThread(delegate { return PdmsService.GetCurrentElementInfo(incChildren, childrenLimit); });
             }
             if (p == "/api/set_ce")
             {
@@ -123,7 +124,8 @@ namespace PdmsMcpAddin
             {
                 string target = GetString(body, "target", null);
                 bool incChildren = GetBool(body, "include_children", true);
-                return InvokeOnPdmsThread(delegate { return PdmsService.GetElementInfo(target, incChildren); });
+                int childrenLimit = GetInt(body, "children_limit", 200);
+                return InvokeOnPdmsThread(delegate { return PdmsService.GetElementInfo(target, incChildren, childrenLimit); });
             }
             if (p == "/api/hierarchy")
             {
@@ -172,6 +174,19 @@ namespace PdmsMcpAddin
                 string outPath = GetString(body, "output_path", null);
                 bool autocolour = GetBool(body, "autocolour", true);
                 return InvokeOnPdmsThread(delegate { return PdmsService.ExportRvm(targets, outPath, autocolour); });
+            }
+            if (p == "/api/elements_snapshot")
+            {
+                List<string> targets = GetStringList(body, "targets");
+                bool incChildren = GetBool(body, "include_children", false);
+                bool incAncestors = GetBool(body, "include_ancestors", true);
+                int maxNodes = GetInt(body, "max_nodes", 200);
+                return InvokeOnPdmsThread(delegate { return PdmsService.GetElementsSnapshot(targets, incChildren, incAncestors, maxNodes); });
+            }
+            if (p == "/api/getwork")
+            {
+                bool force = GetBool(body, "force", false);
+                return InvokeOnPdmsThread(delegate { return PdmsService.CheckOrRunGetWork(force); });
             }
             if (p == "/api/run_command")
             {

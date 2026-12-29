@@ -31,6 +31,7 @@ $refs = @(
     'System.Windows.Forms.dll',
     (Join-Path $resolvedPdmsDir 'Aveva.ApplicationFramework.dll'),
     (Join-Path $resolvedPdmsDir 'Aveva.Pdms.Database.dll'),
+    (Join-Path $resolvedPdmsDir 'Aveva.Pdms.Geometry.dll'),
     (Join-Path $resolvedPdmsDir 'Aveva.Pdms.Shared.dll'),
     (Join-Path $resolvedPdmsDir 'Aveva.Pdms.Utilities.dll')
 )
